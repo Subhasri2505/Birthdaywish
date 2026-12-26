@@ -1160,9 +1160,9 @@ body.sealed{overflow:hidden}
   </div>
 </section>
 
-<button id="sound" type="button" aria-pressed="false" aria-label="Toggle soft background music">
+<button id="sound" type="button" aria-pressed="false" aria-label="Toggle Happy Birthday music">
   <span class="bars" aria-hidden="true"><i></i><i></i><i></i></span>
-  <span id="sound-label">Play music</span>
+  <span id="sound-label">Play birthday song</span>
 </button>
 
 <dialog id="note-modal" aria-labelledby="note-title">
@@ -1232,6 +1232,7 @@ function openEnvelope(){
   if(gateOpened)return;
   gateOpened=true;
   gate.classList.add('opening');
+  if(!isPlaying)startBirthdaySong();
   for(let i=0;i<22;i++)setTimeout(()=>spawnParticle(true),i*45);
   setTimeout(()=>{
     gate.classList.add('opened');
@@ -1368,58 +1369,127 @@ if(secretBtn&&secretNote){
   draw();
 })();
 
-// Warm ambient Web Audio music (Am7 -> Fmaj7 -> Cmaj7 -> G6)
-let ac,master,filter,loop,chordIdx=0;
-const chords=[
-  [220.0,261.63,329.63,392.0],
-  [174.61,220.0,261.63,329.63],
-  [130.81,196.0,246.94,329.63],
-  [196.0,246.94,293.66,329.63]
+// Dreamy music-box arrangement of "Happy Birthday to You" (in F major)
+let ac,master,filter,isPlaying=false,loopTimer=0,noteTimers=[];
+const BEAT=0.62;
+const N={
+  Bb2:116.54,C3:130.81,F3:174.61,G3:196.00,A3:220.00,Bb3:233.08,
+  C4:261.63,D4:293.66,E4:329.63,F4:349.23,G4:392.00,A4:440.00,Bb4:466.16,C5:523.25
+};
+const melody=[
+  [0,N.C4,0.75],[0.75,N.C4,0.25],[1,N.D4,1],[2,N.C4,1],[3,N.F4,1],[4,N.E4,2],
+  [6,N.C4,0.75],[6.75,N.C4,0.25],[7,N.D4,1],[8,N.C4,1],[9,N.G4,1],[10,N.F4,2],
+  [12,N.C4,0.75],[12.75,N.C4,0.25],[13,N.C5,1],[14,N.A4,1],[15,N.F4,1],[16,N.E4,1],[17,N.D4,1.8],
+  [19,N.Bb4,0.75],[19.75,N.Bb4,0.25],[20,N.A4,1],[21,N.F4,1],[22,N.G4,1],[23,N.F4,2.8]
 ];
-function playChord(){
-  if(!ac)return;
+const pads=[
+  [1,[N.F3,N.A3,N.C4],3.1],
+  [4,[N.C3,N.G3,N.Bb3],2.2],
+  [7,[N.C3,N.G3,N.Bb3],3.0],
+  [10,[N.F3,N.A3,N.C4],2.4],
+  [13,[N.F3,N.A3,N.C4],3.0],
+  [16,[N.C3,N.G3],1.1],
+  [17,[N.Bb2,N.F3,N.D4],2.0],
+  [20,[N.F3,N.A3,N.C4],2.0],
+  [22,[N.C3,N.G3,N.Bb3],1.1],
+  [23,[N.F3,N.A3,N.C4],3.4]
+];
+const LOOP_BEATS=28;
+
+function ensureAudio(){
+  if(!ac){
+    ac=new(window.AudioContext||window.webkitAudioContext)();
+    filter=ac.createBiquadFilter();
+    filter.type='lowpass';
+    filter.frequency.value=2100;
+    master=ac.createGain();
+    master.gain.value=0.9;
+    filter.connect(master);
+    master.connect(ac.destination);
+  }
+  if(ac.state==='suspended')ac.resume();
+}
+
+function chimeNote(freq,durSec){
+  if(!ac||!isPlaying)return;
   const t=ac.currentTime;
-  chords[chordIdx++%chords.length].forEach((freq,i)=>{
+  const tail=Math.max(durSec*1.35,0.9);
+  const partials=[[1,'sine',0.16,tail],[2,'sine',0.032,tail*0.65],[3,'sine',0.01,tail*0.35]];
+  partials.forEach(([mul,type,amp,dec])=>{
     const osc=ac.createOscillator();
     const g=ac.createGain();
-    osc.type=i===0?'triangle':'sine';
-    osc.frequency.value=freq;
-    const start=t+i*.22;
-    g.gain.setValueAtTime(0,start);
-    g.gain.linearRampToValueAtTime(i===0?.055:.036,start+1.1);
-    g.gain.exponentialRampToValueAtTime(.0008,start+4.6);
+    osc.type=type;
+    osc.frequency.value=freq*mul;
+    g.gain.setValueAtTime(0.0001,t);
+    g.gain.linearRampToValueAtTime(amp,t+0.018);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+dec);
     osc.connect(g);
     g.connect(filter);
-    osc.start(start);
-    osc.stop(start+4.8);
+    osc.start(t);
+    osc.stop(t+dec+0.05);
   });
 }
-$('#sound').onclick=()=>{
+
+function padChord(freqs,durSec){
+  if(!ac||!isPlaying)return;
+  const t=ac.currentTime;
+  freqs.forEach((f,i)=>{
+    const osc=ac.createOscillator();
+    const g=ac.createGain();
+    osc.type='triangle';
+    osc.frequency.value=f;
+    g.gain.setValueAtTime(0.0001,t);
+    g.gain.linearRampToValueAtTime(i===0?0.028:0.018,t+0.25);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+durSec+0.8);
+    osc.connect(g);
+    g.connect(filter);
+    osc.start(t);
+    osc.stop(t+durSec+0.9);
+  });
+}
+
+function scheduleBirthdayLoop(){
+  if(!isPlaying)return;
+  melody.forEach(([b,f,d])=>{
+    noteTimers.push(setTimeout(()=>chimeNote(f,d*BEAT),b*BEAT*1000));
+  });
+  pads.forEach(([b,fs,d])=>{
+    noteTimers.push(setTimeout(()=>padChord(fs,d*BEAT),b*BEAT*1000));
+  });
+  loopTimer=setTimeout(scheduleBirthdayLoop,LOOP_BEATS*BEAT*1000);
+}
+
+function startBirthdaySong(){
+  try{
+    ensureAudio();
+  }catch(_){return}
+  clearSongTimers();
+  isPlaying=true;
   const btn=$('#sound');
   const label=$('#sound-label');
-  if(loop){
-    clearInterval(loop);
-    loop=0;
-    if(ac)ac.suspend();
-    btn.setAttribute('aria-pressed','false');
-    label.textContent='Play music';
-  }else{
-    if(!ac){
-      ac=new(window.AudioContext||window.webkitAudioContext)();
-      filter=ac.createBiquadFilter();
-      filter.type='lowpass';
-      filter.frequency.value=880;
-      master=ac.createGain();
-      master.gain.value=.85;
-      filter.connect(master);
-      master.connect(ac.destination);
-    }
-    ac.resume();
-    playChord();
-    loop=setInterval(playChord,4000);
-    btn.setAttribute('aria-pressed','true');
-    label.textContent='Pause music';
-  }
+  if(btn)btn.setAttribute('aria-pressed','true');
+  if(label)label.textContent='Pause song';
+  scheduleBirthdayLoop();
+}
+
+function clearSongTimers(){
+  if(loopTimer){clearTimeout(loopTimer);loopTimer=0}
+  while(noteTimers.length)clearTimeout(noteTimers.pop());
+}
+
+function stopBirthdaySong(){
+  isPlaying=false;
+  clearSongTimers();
+  if(ac&&ac.state==='running')ac.suspend();
+  const btn=$('#sound');
+  const label=$('#sound-label');
+  if(btn)btn.setAttribute('aria-pressed','false');
+  if(label)label.textContent='Play birthday song';
+}
+
+$('#sound').onclick=()=>{
+  if(isPlaying)stopBirthdaySong();
+  else startBirthdaySong();
 };
 </script>
 </body>
